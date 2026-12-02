@@ -1,0 +1,67 @@
+name: ios-ipa
+
+# Builds an unsigned PhoneBox.ipa for a real iPhone (not the Simulator).
+# The .ipa is signed and installed later on the user's PC (Impactor / iloader / Sideloadly).
+on:
+  push:
+    branches: [ios-ipa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: Unsigned iPhone .ipa
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Show the Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Pairing and proxy unit tests
+        run: swift test --package-path ios/PhoneBox/PhoneBoxKit
+
+      - name: Build for iphoneos without signing
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          xcodegen generate
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the .ipa and check its contents
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          app="build/Build/Products/Release-iphoneos/PhoneBox.app"
+          test -f "$app/Info.plist"
+          test -f "$app/PanelShim.js"
+          test -f "$app/www/index.html"
+          test -f "$app/www/main.js"
+          lipo -info "$app/PhoneBox"
+          rm -rf Payload && mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry PhoneBox.ipa Payload
+          shasum -a 256 PhoneBox.ipa | tee PhoneBox.ipa.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phonebox-ios-ipa
+          path: |
+            ios/PhoneBox/PhoneBox.ipa
+            ios/PhoneBox/PhoneBox.ipa.sha256
